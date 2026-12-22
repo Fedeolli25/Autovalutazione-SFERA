@@ -336,9 +336,15 @@ textarea{resize:vertical;min-height:68px}
 <script>
 const PURPLE='#7F77DD',PBG='rgba(127,119,221,0.15)',TEAL='#1D9E75',TBG='rgba(29,158,117,0.12)';
 const DIMS=['S','F','E','R','A'];
-const SQUADRE=['Under 15','Under 17','Serie D'];
+let SQUADRE=['Under 15','Under 17','Serie D'];
+function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function nomeSq(x){return String(x||'').replace(/[<>&"'`,]/g,' ').replace(/\s+/g,' ').trim().slice(0,40)}
+function tutteSquadre(extra){const l=SQUADRE.slice();squadreList(extra).forEach(q=>{if(!l.includes(q))l.push(q)});return l}
+async function loadSquadre(){const r=await apiCall({action:'getSquadre'});if(Array.isArray(r)&&r.length)SQUADRE=r;return SQUADRE}
+function chkHtml(cls,list,mine){return list.map(q=>`<label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:6px"><input type="checkbox" class="${cls}" value="${esc(q)}" ${mine.includes(q)?'checked':''} style="width:auto;margin:0"/>${esc(q)}</label>`).join('')}
 function squadreList(str){return String(str||'').split(',').map(x=>x.trim()).filter(Boolean)}
 function avgOf(s){const v=DIMS.map(d=>parseFloat(s[d])||0).filter(x=>x>0);return v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1):'–'}
+function sqTag(s){return `<span style="font-size:11px;padding:1px 6px;border-radius:6px;margin-left:6px;background:${s.squadra?'#eeedfe':'#fff3d6'};color:${s.squadra?'#534ab7':'#8a5a00'}">${esc(s.squadra)||'Senza squadra'}</span>`}
 function pillsOf(s){return DIMS.map(d=>`<span class="sfera-pill">${d} ${parseFloat(s[d])>0?s[d]:'–'}</span>`).join('')}
 const SLABELS=['Sincronia','Forza','Energia','Ritmo','Attivazione'];
 
@@ -352,7 +358,7 @@ let pendingCallbacks={};
 let callId=0;
 
 // ── STORAGE ──────────────────────────────────────────────
-const GS_URL_DEFAULT='https://script.google.com/macros/s/AKfycbxEFlAMEJeg0JIKcI2Fi8-QhwMY4NNdhOQ0T3cdkZfzTK7sQjUdlcsOXpx5-Dg61SLn/exec';
+const GS_URL_DEFAULT='https://script.google.com/macros/s/AKfycbxUZloUZ6wIbqPsNW73dOQqxB1G8CvHLdahv0aYjX9CnH--N10DHnGbwJitk8bxGutN/exec';
 function getGsUrl(){
   let u=localStorage.getItem('sfera_gs_url')||GS_URL_DEFAULT;
   u=u.trim().replace(/\/exec\/exec$/,'/exec');
@@ -411,11 +417,11 @@ function onRuoloChange(){
   if(!val){wrap.style.display='none';return}
   const staff=val.split('|')[0]==='staff';
   wrap.style.display='block';
-  document.getElementById('r-squadra-lbl').textContent=staff?'Squadre che vuoi visualizzare (anche più di una)':'Le tue squadre (anche più di una)';
-  chk.innerHTML=SQUADRE.map(q=>`<label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:6px"><input type="checkbox" class="r-sq" value="${q}" style="width:auto;margin:0"/>${q}</label>`).join('');
+  document.getElementById('r-squadra-lbl').textContent=staff?'Squadre che vuoi visualizzare (scegli o creane una)':'Le tue squadre (scegli tra quelle esistenti)';
+  chk.innerHTML=chkHtml('r-sq',SQUADRE,[])+(staff?'<div class="fsub" style="margin:8px 0 6px">Oppure crea una nuova squadra (sarà attiva dopo l\'approvazione)</div><input type="text" id="r-sq-new" maxlength="40" placeholder="Es. Under 13"/>':'');
 }
 function squadreChecked(cls){return [...document.querySelectorAll('input.'+cls+':checked')].map(x=>x.value)}
-function toggleReg(){const b=document.getElementById('reg-box');b.style.display=b.style.display==='none'?'block':'none'}
+function toggleReg(){loadSquadre().then(()=>{const v=document.getElementById('r-ruolo').value;if(v)onRuoloChange()});const b=document.getElementById('reg-box');b.style.display=b.style.display==='none'?'block':'none'}
 
 // ── AUTH ──────────────────────────────────────────────────
 async function doRegister(){
@@ -430,6 +436,7 @@ async function doRegister(){
   if(!getGsUrl()){err.textContent='Configura prima l\'URL Apps Script.';err.style.display='block';return}
   const[tipo,ruolo]=val.split('|');
   const sq=squadreChecked('r-sq');
+  if(tipo==='staff'){const nu=nomeSq((document.getElementById('r-sq-new')||{}).value);if(nu&&!sq.some(q=>q.toLowerCase()===nu.toLowerCase()))sq.push(nu)}
   if(!sq.length){err.textContent='Scegli almeno una squadra.';err.style.display='block';return}
   setBusy('r-btn',true,'Registrazione...');
   const res=await apiCall({action:'register',nome,email,pass,tipo,ruolo,squadre:sq.join(', ')});
@@ -538,7 +545,7 @@ async function loadAllData(){
     allSessions=res.filter(s=>s.tipo_utente!=='staff');
     setSyncStatus('Sincronizzato · '+new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'}));
   } else {
-    allSessions=getLocalSessions().filter(s=>s.tipo_utente!=='staff'&&squadreList(curUser.squadre).includes(s.squadra));
+    allSessions=getLocalSessions().filter(s=>s.tipo_utente!=='staff'&&(!s.squadra||squadreList(curUser.squadre).includes(s.squadra)));
     setSyncStatus('Offline — dati locali');
   }
   document.getElementById('staff-loading').style.display='none';
@@ -550,8 +557,8 @@ function renderAthleteSquadre(){
   const mine=squadreList(curUser.squadre);
   const opts=mine.length?mine:SQUADRE;
   const sel=document.getElementById('f-squadra');
-  sel.innerHTML=(opts.length===1?'':'<option value="">Seleziona squadra</option>')+opts.map(q=>`<option>${q}</option>`).join('');
-  document.getElementById('f-mysq-box').innerHTML=SQUADRE.map(q=>`<label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:6px"><input type="checkbox" class="fa-sq" value="${q}" ${mine.includes(q)?'checked':''} style="width:auto;margin:0"/>${q}</label>`).join('');
+  sel.innerHTML=(opts.length===1?'':'<option value="">Seleziona squadra</option>')+opts.map(q=>`<option value="${esc(q)}">${esc(q)}</option>`).join('');
+  document.getElementById('f-mysq-box').innerHTML=chkHtml('fa-sq',tutteSquadre(curUser.squadre),mine);
   document.getElementById('f-mysq').style.display=mine.length?'none':'block';
 }
 function toggleMySq(){const e=document.getElementById('f-mysq');e.style.display=e.style.display==='none'?'block':'none'}
@@ -565,15 +572,16 @@ async function saveAthleteSquadre(){
 }
 function renderStaffSquadre(){
   const mine=squadreList(curUser.squadre);
-  document.getElementById('staff-squadre-box').innerHTML=SQUADRE.map(q=>`<label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:6px"><input type="checkbox" class="st-sq" value="${q}" ${mine.includes(q)?'checked':''} style="width:auto;margin:0"/>${q}</label>`).join('');
+  document.getElementById('staff-squadre-box').innerHTML=chkHtml('st-sq',tutteSquadre(curUser.squadre),mine)+'<div class="fsub" style="margin:8px 0 6px">Crea una nuova squadra</div><input type="text" id="st-sq-new" maxlength="40" placeholder="Es. Under 13"/>';
 }
 async function saveStaffSquadre(){
   const sel=squadreChecked('st-sq');const err=document.getElementById('staff-sq-err');
+  const nu=nomeSq((document.getElementById('st-sq-new')||{}).value);if(nu&&!sel.some(q=>q.toLowerCase()===nu.toLowerCase()))sel.push(nu);
   if(!sel.length){err.textContent='Scegli almeno una squadra.';err.style.display='block';return}
   err.style.display='none';
   const res=await apiCall({action:'setSquadre',email:curUser.email,squadre:sel.join(', ')});
   if(!res||!res.ok){err.textContent='Errore di salvataggio. Riprova.';err.style.display='block';return}
-  curUser.squadre=res.squadre;saveSession(curUser);loadAllData();
+  curUser.squadre=res.squadre;saveSession(curUser);await loadSquadre();renderStaffSquadre();loadAllData();
 }
 function setSyncStatus(msg){document.getElementById('sync-status').innerHTML='<i class="ti ti-cloud" style="margin-right:4px"></i>'+msg}
 function filterByPeriod(s){const d=parseInt(document.getElementById('period-sel').value);if(d===0)return s;const c=new Date();c.setDate(c.getDate()-d);return s.filter(x=>new Date(x.data)>=c)}
@@ -743,7 +751,7 @@ function drawFullHistory(sessions){
     return `<div class="hist-row">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:5px">
         <div><span style="font-size:13px;font-weight:600;color:var(--text)">${s.nome}</span>
-        <span style="font-size:12px;color:var(--text2);margin-left:6px">${g}/${m}/${y} · ${s.tipo}</span></div>
+        <span style="font-size:12px;color:var(--text2);margin-left:6px">${g}/${m}/${y} · ${s.tipo}</span>${sqTag(s)}</div>
         <div style="font-size:12px;color:var(--text2);text-align:right;flex-shrink:0;margin-left:8px">
           <span>Stanch. <strong style="color:var(--text)">${s.stanchezza}/6</strong></span>
           <span style="margin-left:7px">SFERA <strong style="color:var(--text)">${avg}/5</strong></span>
@@ -769,7 +777,7 @@ function sessionCard(s){
   return `<div class="card" style="margin-bottom:8px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:5px">
       <div><span style="font-size:13px;font-weight:600;color:var(--text)">${g}/${m}/${y}</span>
-        <span style="font-size:12px;color:var(--text2);margin-left:6px">${s.tipo}</span></div>
+        <span style="font-size:12px;color:var(--text2);margin-left:6px">${s.tipo}</span>${sqTag(s)}</div>
       <div style="text-align:right;font-size:12px;color:var(--text2);flex-shrink:0;margin-left:8px">
         <div>Stanch. <strong style="color:var(--text)">${s.stanchezza}/6</strong></div>
         <div>SFERA <strong style="color:var(--text)">${avg}/5</strong></div>
@@ -803,6 +811,7 @@ function showToast(id){const t=document.getElementById(id);t.style.display='bloc
   document.getElementById('setup-banner').style.display='none';
   const saved=loadSession();
   if(saved){curUser=saved;initApp();}
+  loadSquadre().then(()=>{if(curUser){if(isStaff(curUser))renderStaffSquadre();else renderAthleteSquadre()}});
 })();
 </script>
 </body>
